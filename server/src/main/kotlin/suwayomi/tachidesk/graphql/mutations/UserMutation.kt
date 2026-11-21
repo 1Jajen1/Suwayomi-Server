@@ -25,6 +25,14 @@ import suwayomi.tachidesk.graphql.server.getAttribute
 import suwayomi.tachidesk.manga.impl.util.lang.isNotEmpty
 import suwayomi.tachidesk.server.JavalinSetup.Attribute
 import suwayomi.tachidesk.server.JavalinSetup.future
+import suwayomi.tachidesk.server.auth.oidc.OidcLinkCodeStore
+import suwayomi.tachidesk.server.auth.oidc.OidcLoginCodeStore
+import suwayomi.tachidesk.server.auth.oidc.OidcNimbusClient
+import suwayomi.tachidesk.server.auth.oidc.OidcPendingAuth
+import suwayomi.tachidesk.server.auth.oidc.OidcProviders
+import suwayomi.tachidesk.server.auth.oidc.OidcSealedState
+import suwayomi.tachidesk.server.auth.oidc.OidcSupport
+import suwayomi.tachidesk.server.auth.oidc.OidcUserService
 import suwayomi.tachidesk.server.user.SessionVersion
 import suwayomi.tachidesk.server.user.UserCodeService
 import suwayomi.tachidesk.server.user.UserPermission
@@ -61,7 +69,8 @@ class UserMutation {
                     .where { UserAccountTable.username.lowerCase() eq input.username.lowercase() }
                     .firstOrNull()
             }
-        if (user != null && Bcrypt.verify(user[UserAccountTable.password], input.password)) {
+        val passwordHash = user?.get(UserAccountTable.password)
+        if (user != null && passwordHash != null && Bcrypt.verify(passwordHash, input.password)) {
             return future {
                 val jwt = Jwt.generateJwt(user[UserAccountTable.id].value)
                 LoginPayload(
@@ -94,6 +103,148 @@ class UserMutation {
                 accessToken = accessToken,
             )
         }
+
+    data class CompleteOidcLoginInput(
+        val clientMutationId: String? = null,
+        val code: String,
+        /** Raw browser verifier (sessionStorage); must match the hash registered at login start. */
+        val clientVerifier: String,
+    )
+
+    data class CompleteOidcLoginPayload(
+        val clientMutationId: String?,
+        val accessToken: String,
+        val refreshToken: String,
+    )
+
+    fun completeOidcLogin(
+        dataFetchingEnvironment: DataFetchingEnvironment,
+        input: CompleteOidcLoginInput,
+    ): CompleteOidcLoginPayload {
+        if (dataFetchingEnvironment.getAttribute(Attribute.TachideskUser) !is UserType.Visitor) {
+            throw IllegalArgumentException("Cannot login while already logged-in")
+        }
+        if (!OidcSupport.isEffectivelyEnabled()) {
+            throw IllegalStateException("OIDC is not enabled")
+        }
+
+        val tokens =
+            OidcLoginCodeStore.consume(input.code, input.clientVerifier)
+                ?: throw Exception("Invalid or expired OIDC login code")
+
+        return CompleteOidcLoginPayload(
+            clientMutationId = input.clientMutationId,
+            accessToken = tokens.accessToken,
+            refreshToken = tokens.refreshToken,
+        )
+    }
+
+    data class StartOidcLinkInput(
+        val clientMutationId: String? = null,
+        val providerId: String,
+    )
+
+    data class StartOidcLinkPayload(
+        val clientMutationId: String?,
+        /** Navigate the browser here to complete IdP authorization for linking. */
+        val redirectUrl: String,
+    )
+
+    @RequireAuth
+    @GraphQLDescription("Start linking an OIDC provider to the current account. Returns an IdP redirect URL.")
+    fun startOidcLink(
+        @GraphQLIgnore
+        userId: Int,
+        input: StartOidcLinkInput,
+    ): StartOidcLinkPayload {
+        if (!OidcSupport.isEffectivelyEnabled()) {
+            throw IllegalStateException("OIDC is not enabled")
+        }
+        val provider =
+            OidcProviders.get(input.providerId)
+                ?: throw IllegalArgumentException("Unknown OIDC provider \"${input.providerId}\"")
+
+        val pending = OidcPendingAuth.newLink(provider.id, userId)
+        val state = OidcSealedState.sealToState(pending)
+        val redirectUrl = OidcNimbusClient.authorizationRedirectUri(provider, state, pending).toString()
+        return StartOidcLinkPayload(
+            clientMutationId = input.clientMutationId,
+            redirectUrl = redirectUrl,
+        )
+    }
+
+    data class UnlinkOidcProviderInput(
+        val clientMutationId: String? = null,
+        val providerId: String,
+    )
+
+    data class UnlinkOidcProviderPayload(
+        val clientMutationId: String?,
+        val success: Boolean,
+    )
+
+    @RequireAuth
+    @GraphQLDescription("Unlink an OIDC provider from the current account. Refuses if it would lock the user out.")
+    fun unlinkOidcProvider(
+        @GraphQLIgnore
+        userId: Int,
+        input: UnlinkOidcProviderInput,
+    ): UnlinkOidcProviderPayload {
+        try {
+            OidcUserService.unlink(userId, input.providerId)
+        } catch (e: OidcUserService.OidcUserException) {
+            throw IllegalArgumentException(e.message)
+        }
+        return UnlinkOidcProviderPayload(
+            clientMutationId = input.clientMutationId,
+            success = true,
+        )
+    }
+
+    data class CompleteOidcLinkInput(
+        val clientMutationId: String? = null,
+        val code: String,
+    )
+
+    data class CompleteOidcLinkPayload(
+        val clientMutationId: String?,
+        val providerId: String,
+    )
+
+    @RequireAuth
+    @GraphQLDescription(
+        "Finish linking an OIDC identity after IdP redirect. Requires the authenticated user to match the pending link.",
+    )
+    fun completeOidcLink(
+        @GraphQLIgnore
+        userId: Int,
+        input: CompleteOidcLinkInput,
+    ): CompleteOidcLinkPayload {
+        val pending =
+            OidcLinkCodeStore.consumeForUser(input.code, userId)
+                ?: throw IllegalArgumentException("Invalid or expired OIDC link code")
+        val provider =
+            OidcProviders.get(pending.providerId)
+                ?: throw IllegalArgumentException("Unknown OIDC provider \"${pending.providerId}\"")
+        val expectedIssuer = provider.issuer.trimEnd('/')
+        if (pending.issuer.trimEnd('/') != expectedIssuer) {
+            throw IllegalArgumentException("OIDC link issuer does not match configured provider")
+        }
+        try {
+            OidcUserService.linkToUser(
+                userId = userId,
+                providerId = pending.providerId,
+                issuer = pending.issuer,
+                subject = pending.subject,
+            )
+        } catch (e: OidcUserService.OidcUserException) {
+            throw IllegalArgumentException(e.message)
+        }
+        return CompleteOidcLinkPayload(
+            clientMutationId = input.clientMutationId,
+            providerId = pending.providerId,
+        )
+    }
 
     data class RegisterInput(
         val clientMutationId: String? = null,
@@ -357,7 +508,11 @@ class UserMutation {
     data class SetPasswordInput(
         val clientMutationId: String? = null,
         val newPassword: String,
-        val oldPassword: String,
+        /**
+         * Required when the account already has a local password.
+         * Omit (or leave blank) when setting the first password on an OIDC-only account.
+         */
+        val oldPassword: String? = null,
     )
 
     data class SetPasswordPayload(
@@ -365,6 +520,11 @@ class UserMutation {
     )
 
     @RequireAuth
+    @GraphQLDescription(
+        "Set or change the signed-in user's local password. " +
+            "OIDC-only accounts may set a first password without oldPassword. " +
+            "Built-in admin (user 1) must use server auth settings instead.",
+    )
     fun setPassword(
         @GraphQLIgnore
         userId: Int,
@@ -375,6 +535,9 @@ class UserMutation {
         }
 
         val (clientMutationId, newPassword, oldPassword) = input
+        require(newPassword.isNotBlank()) {
+            "newPassword must not be blank"
+        }
         transaction {
             val currentPassword =
                 UserAccountTable
@@ -382,8 +545,17 @@ class UserMutation {
                     .where { UserAccountTable.id eq userId }
                     .first()[UserAccountTable.password]
 
-            require(Bcrypt.verify(currentPassword, oldPassword)) {
-                "The old password is incorrect"
+            if (currentPassword == null) {
+                require(oldPassword.isNullOrEmpty()) {
+                    "oldPassword must be omitted when setting the first local password"
+                }
+            } else {
+                require(!oldPassword.isNullOrEmpty()) {
+                    "oldPassword is required when changing an existing password"
+                }
+                require(Bcrypt.verify(currentPassword, oldPassword)) {
+                    "The old password is incorrect"
+                }
             }
 
             UserAccountTable.update({ UserAccountTable.id eq userId }) {

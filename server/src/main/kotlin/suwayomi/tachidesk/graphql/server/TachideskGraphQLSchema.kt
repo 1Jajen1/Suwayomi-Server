@@ -40,6 +40,7 @@ import suwayomi.tachidesk.graphql.mutations.UpdateMutation
 import suwayomi.tachidesk.graphql.mutations.UserMutation
 import suwayomi.tachidesk.graphql.mutations.UserSettingsMutation
 import suwayomi.tachidesk.graphql.mutations.WebviewMutation
+import suwayomi.tachidesk.graphql.queries.AuthQuery
 import suwayomi.tachidesk.graphql.queries.BackupQuery
 import suwayomi.tachidesk.graphql.queries.CategoryQuery
 import suwayomi.tachidesk.graphql.queries.ChapterQuery
@@ -109,6 +110,7 @@ object GraphQLSchemaProvider {
                     ),
                 queries =
                     listOf(
+                        TopLevelObject(AuthQuery()),
                         TopLevelObject(BackupQuery()),
                         TopLevelObject(CategoryQuery()),
                         TopLevelObject(ChapterQuery()),

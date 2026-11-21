@@ -53,6 +53,7 @@ import suwayomi.tachidesk.manga.impl.extension.ExtensionStoreService
 import suwayomi.tachidesk.manga.impl.update.IUpdater
 import suwayomi.tachidesk.manga.impl.update.Updater
 import suwayomi.tachidesk.manga.impl.util.lang.renameTo
+import suwayomi.tachidesk.server.auth.oidc.OidcSupport
 import suwayomi.tachidesk.server.database.databaseUp
 import suwayomi.tachidesk.server.generated.BuildConfig
 import suwayomi.tachidesk.server.settings.SettingsRegistry
@@ -543,5 +544,9 @@ fun applicationSetup() {
 
     if (serverConfig.authMode.value == AuthMode.BASIC_AUTH) {
         logger.warn { "`server.authMode = BASIC_AUTH` is deprecated, please switch to a different authMode!" }
+    }
+
+    OidcSupport.validationError()?.let { error ->
+        logger.warn { "OIDC configuration is invalid: $error" }
     }
 }

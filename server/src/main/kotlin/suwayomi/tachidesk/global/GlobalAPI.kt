@@ -9,9 +9,15 @@ package suwayomi.tachidesk.global
 
 import io.javalin.apibuilder.ApiBuilder.get
 import io.javalin.apibuilder.ApiBuilder.path
+import io.javalin.apibuilder.ApiBuilder.post
 import io.javalin.apibuilder.ApiBuilder.ws
+import io.javalin.http.Context
+import io.javalin.http.HttpStatus
 import suwayomi.tachidesk.global.controller.SettingsController
 import suwayomi.tachidesk.global.controller.WebViewController
+import suwayomi.tachidesk.server.auth.oidc.OidcAuthController
+import suwayomi.tachidesk.server.auth.oidc.OidcProviders
+import suwayomi.tachidesk.server.auth.oidc.OidcSupport
 
 object GlobalAPI {
     fun defineEndpoints() {
@@ -22,5 +28,31 @@ object GlobalAPI {
             get("", WebViewController.webview)
             ws("", WebViewController::webviewWS)
         }
+        path("auth/oidc") {
+            get("login/{providerId}") { ctx ->
+                requireOidcProviderId(ctx)?.let { OidcAuthController.startLogin(ctx, it) }
+            }
+            path("callback/{providerId}") {
+                get { ctx -> requireOidcProviderId(ctx)?.let { OidcAuthController.handleCallback(ctx, it) } }
+                post { ctx -> requireOidcProviderId(ctx)?.let { OidcAuthController.handleCallback(ctx, it) } }
+            }
+        }
+    }
+
+    /**
+     * @return provider id when OIDC is enabled and the path provider exists; otherwise writes an
+     * error response and returns null.
+     */
+    private fun requireOidcProviderId(ctx: Context): String? {
+        if (!OidcSupport.isEffectivelyEnabled()) {
+            ctx.status(HttpStatus.BAD_REQUEST).result("OIDC is not enabled")
+            return null
+        }
+        val providerId = ctx.pathParam("providerId")
+        if (OidcProviders.get(providerId) == null) {
+            ctx.status(HttpStatus.BAD_REQUEST).result("Unknown OIDC provider")
+            return null
+        }
+        return providerId
     }
 }
