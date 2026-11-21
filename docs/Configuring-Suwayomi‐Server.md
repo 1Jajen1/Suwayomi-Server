@@ -141,6 +141,11 @@ server.authPassword = "pass"
 server.jwtAudience = "suwayomi-server-api"
 server.jwtTokenExpiry = "5m"
 server.jwtRefreshExpiry = "60d"
+server.oidcEnabled = false
+server.oidcRedirectBaseUrl = "https://manga.example.com" # no trailing slash
+server.oidcProviders = {}
+server.oidcAutoProvision = true
+server.oidcUsernameClaim = "preferred_username"
 ```
 - `server.authMode = "none"`: Since v2.1.1867, Suwayomi supports two modes of authentication. Enabling authentication is useful when hosting on a public network/the Internet. If you used the original `server.basicAuth*` variables, it will be automatically migrated.  
   - `basic_auth` configures Suwayomi for [Basic access authentication](https://en.wikipedia.org/wiki/Basic_access_authentication).  
@@ -152,6 +157,23 @@ server.jwtRefreshExpiry = "60d"
 - `server.jwtAudience` is any string to be embedded into the JWT token. See `aud` field in [JWT](https://en.wikipedia.org/wiki/JSON_Web_Token#Standard_fields).
 - `server.jwtTokenExpiry` is the time any token is valid ("access token"); after expiry, the refresh token will be used to generate a new access token again without prompting for credentials.
 - `server.jwtRefreshExpiry` is the time the refresh token is valid. After it has expired, the user will be prompted to login again; before that, the session can be quietly refreshed using this token. Note the security implication in this: While the access token is valid, the server fully trusts the holder of that token. After the access token has expired, the refresh token can be used to obtain a new access token; only at this time can the session be terminated by the server.
+- **OIDC (optional, requires `authMode = "ui_login"`):** when enabled, the WebUI login page offers one or more OpenID Connect providers alongside password login. After a successful IdP login, Suwayomi issues the same app JWTs as password login.
+  - `server.oidcEnabled` turns OIDC login on/off.
+  - `server.oidcRedirectBaseUrl` is the public origin of this Suwayomi instance (e.g. `https://manga.example.com`).
+  - `server.oidcProviders` is a HOCON map keyed by provider id. Each entry needs `name`, `issuer`, `clientId`, and usually `clientSecret`. Optional: `scopes` (default `openid profile email`), `autoRedirect` (at most one provider may be `true`). Register `{oidcRedirectBaseUrl}{webUISubpath}/api/v1/auth/oidc/callback/{id}` as the redirect URI at each IdP.
+    ```
+    server.oidcProviders.authentik = {
+      name = "Authentik"
+      issuer = "https://auth.example.com/application/o/suwayomi/"
+      clientId = "…"
+      clientSecret = "…"
+      scopes = "openid profile email"
+      autoRedirect = false
+    }
+    ```
+  - `server.oidcAutoProvision` creates a local user on first successful OIDC login (default `true`).
+  - `server.oidcUsernameClaim` selects the claim used for the local username (`preferred_username` by default; falls back to `email`, then `sub`).
+  - Use `/auth/login?local=1` for password login when a provider has `autoRedirect`.
 
 **Note**: Basic access authentication sends username and password in cleartext and is not completely secure over HTTP, it's recommended to pair this feature with a reverse proxy server like nginx and expose the server over HTTPS. Similarly, with `simple_login` and `ui_login`, the credentials are sent in cleartext on login, and the cookie/token is sent with every request. Also your browser caches the credentials/cookie, so you should be careful when accessing the server from non-private devices and use incognito mode.
 

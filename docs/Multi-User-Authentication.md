@@ -34,9 +34,40 @@ Because of that, the admin's password **cannot be changed with the `setPassword`
 
 **This is a security-sensitive default.** If you run the server on a network other people can reach, change the admin password immediately. The built-in admin (user `1`) cannot be modified or demoted through the API — it is fixed as the `ADMIN` role.
 
+## OpenID Connect (OIDC)
+
+OIDC is an optional login method under `ui_login`. It does not replace password login by default. After the IdP authenticates the user, Suwayomi mints the same app JWTs as `login`. Multiple IdPs can be offered at once.
+
+Enable it with (see also [Configuring Suwayomi-Server](Configuring-Suwayomi‐Server.md#authentication)):
+
+```
+server.authMode = "ui_login"
+server.oidcEnabled = true
+server.oidcRedirectBaseUrl = "https://manga.example.com"
+server.oidcProviders.authentik = {
+  name = "Authentik"
+  issuer = "https://auth.example.com/application/o/suwayomi/"
+  clientId = "…"
+  clientSecret = "…"
+  scopes = "openid profile email"
+  autoRedirect = false
+}
+```
+
+Register this redirect URI at each IdP (note the provider `id`):
+
+`{oidcRedirectBaseUrl}{webUISubpath}/api/v1/auth/oidc/callback/{id}`
+
+- Set `autoRedirect: true` on at most one provider to skip the chooser. Use `/auth/login?local=1` for local password login (break-glass).
+- With `oidcAutoProvision = true` (default), the first successful IdP login creates a local `USER` account linked to `(issuer, sub)`.
+- The same person signing in through two different IdPs may get two local links, because linking is keyed by issuer + subject.
+- OIDC-only accounts start with no local password. While signed in (via OIDC), the user can set one with `setPassword` (omit `oldPassword`); after that, password `login` and normal password changes work like any other account. An admin can also set a password via a recovery code.
+- After IdP login, Suwayomi hands JWTs to the WebUI via a one-time code in a URL **fragment** (60s TTL, single-use) so the secret is not sent as a query/Referer.
+- Linking an IdP to an existing account (`startOidcLink` → IdP → `completeOidcLink`) requires the same authenticated session that started the link; the API callback alone cannot attach an identity.
+
 ## Creating accounts
 
-There are three ways to create an account. All require the `MANAGE_USERS` permission (i.e. an admin) except where noted.
+There are four ways to create an account. All require the `MANAGE_USERS` permission (i.e. an admin) except where noted (OIDC auto-provision and registration-code redemption).
 
 ### 1. Admin registers a user directly
 
