@@ -40,3 +40,32 @@ class SettingsDownloadConversionHeaderType(
     override val name: String,
     override val value: String,
 ) : SettingsDownloadConversionHeader
+
+class OidcProviderConfig(
+    val name: String,
+    val issuer: String,
+    val clientId: String,
+    val clientSecret: String = "",
+    val scopes: String = "openid profile email",
+    val autoRedirect: Boolean = false,
+)
+
+interface SettingsOidcProvider {
+    val id: String
+    val name: String
+    val issuer: String
+    val clientId: String
+    val clientSecret: String
+    val scopes: String
+    val autoRedirect: Boolean
+}
+
+class SettingsOidcProviderType(
+    override val id: String,
+    override val name: String,
+    override val issuer: String,
+    override val clientId: String,
+    override val clientSecret: String,
+    override val scopes: String,
+    override val autoRedirect: Boolean,
+) : SettingsOidcProvider

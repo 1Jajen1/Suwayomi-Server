@@ -228,6 +228,7 @@ class StringSetting(
     pattern: Regex? = null,
     minLength: Int? = null,
     maxLength: Int? = null,
+    validator: ((String) -> String?)? = null,
     group: SettingGroup,
     deprecated: SettingsRegistry.SettingDeprecated? = null,
     requiresRestart: Boolean? = null,
@@ -245,7 +246,7 @@ class StringSetting(
                     "Value (${maybeRedact(value, privacySafe)}) must have at least $minLength characters"
                 maxLength != null && value.length > maxLength ->
                     "Value (${maybeRedact(value, privacySafe)}) must not exceed $maxLength characters"
-                else -> null
+                else -> validator?.invoke(value)
             }
         },
         toValidValue = { value ->

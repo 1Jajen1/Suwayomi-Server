@@ -15,6 +15,7 @@ object ConfigTypeRegistration {
         registerCustomType(MutableStateFlowType())
         registerCustomType(DurationType())
         registerCustomType(DownloadConversionType())
+        registerCustomType(OidcProviderConfigType())
 
         registered = true
     }

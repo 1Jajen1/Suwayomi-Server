@@ -32,6 +32,7 @@ import suwayomi.tachidesk.graphql.types.DownloadConversion
 import suwayomi.tachidesk.graphql.types.KoreaderSyncChecksumMethod
 import suwayomi.tachidesk.graphql.types.KoreaderSyncConflictStrategy
 import suwayomi.tachidesk.graphql.types.KoreaderSyncLegacyStrategy
+import suwayomi.tachidesk.graphql.types.OidcProviderConfig
 import suwayomi.tachidesk.graphql.types.SettingsDownloadConversionHeaderType
 import suwayomi.tachidesk.graphql.types.SettingsDownloadConversionType
 import suwayomi.tachidesk.graphql.types.WebUIChannel
@@ -54,8 +55,10 @@ import suwayomi.tachidesk.server.settings.PathSetting
 import suwayomi.tachidesk.server.settings.SettingGroup
 import suwayomi.tachidesk.server.settings.SettingsRegistry
 import suwayomi.tachidesk.server.settings.StringSetting
+import suwayomi.tachidesk.server.util.OidcConfigValidation
 import suwayomi.tachidesk.server.util.Platform
 import suwayomi.tachidesk.server.util.downloadConversionTypeInfo
+import suwayomi.tachidesk.server.util.oidcProviderTypeInfo
 import uy.kohesive.injekt.injectLazy
 import xyz.nulldev.ts.config.GlobalConfigManager
 import xyz.nulldev.ts.config.SystemPropertyOverridableConfigModule
@@ -1156,6 +1159,67 @@ class ServerConfig(
         privacySafe = true,
         defaultValue = "suwayomi",
         minLength = 1
+    )
+
+    val oidcEnabled: MutableStateFlow<Boolean> by BooleanSetting(
+        protoNumber = 101,
+        group = SettingGroup.AUTH,
+        privacySafe = true,
+        defaultValue = false,
+        excludeFromBackup = true,
+        description = "Enable OpenID Connect login alongside ui_login (requires authMode=ui_login)",
+    )
+
+    val oidcRedirectBaseUrl: MutableStateFlow<String> by StringSetting(
+        protoNumber = 102,
+        group = SettingGroup.AUTH,
+        privacySafe = true,
+        defaultValue = "",
+        excludeFromBackup = true,
+        validator = { OidcConfigValidation.validateRedirectBaseUrl(it) },
+        description =
+            "Public base URL of this server for OIDC redirect_uri (e.g. https://manga.example.com), no trailing slash",
+    )
+
+    val oidcProviders: MutableStateFlow<Map<String, OidcProviderConfig>> by MapSetting(
+        protoNumber = 103,
+        group = SettingGroup.AUTH,
+        privacySafe = false,
+        defaultValue = emptyMap<String, OidcProviderConfig>(),
+        excludeFromBackup = true,
+        typeInfo = oidcProviderTypeInfo(),
+        validator = { OidcConfigValidation.validateProvidersMap(it) },
+        description =
+            """
+            map provider id to OIDC provider configuration
+            server.oidcProviders.authentik = {
+              name = "Authentik"
+              issuer = "https://auth.example.com/application/o/suwayomi/"
+              clientId = "…"
+              clientSecret = "…"
+              scopes = "openid profile email"  # optional
+              autoRedirect = false            # optional; at most one provider may be true
+            }
+            # Callback: {oidcRedirectBaseUrl}{webUISubpath}/api/v1/auth/oidc/callback/{id}
+            """.trimIndent(),
+    )
+
+    val oidcAutoProvision: MutableStateFlow<Boolean> by BooleanSetting(
+        protoNumber = 104,
+        group = SettingGroup.AUTH,
+        privacySafe = true,
+        defaultValue = true,
+        excludeFromBackup = true,
+        description = "Create a local user on first successful OIDC login",
+    )
+
+    val oidcUsernameClaim: MutableStateFlow<String> by StringSetting(
+        protoNumber = 105,
+        group = SettingGroup.AUTH,
+        privacySafe = true,
+        defaultValue = "preferred_username",
+        excludeFromBackup = true,
+        description = "OIDC claim used as Suwayomi username (falls back to email, then sub)",
     )
 
     /** ****************************************************************** **/
