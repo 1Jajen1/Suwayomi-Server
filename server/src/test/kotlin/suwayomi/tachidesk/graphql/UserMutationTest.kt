@@ -7,6 +7,7 @@ import org.jetbrains.exposed.v1.core.neq
 import org.jetbrains.exposed.v1.jdbc.deleteAll
 import org.jetbrains.exposed.v1.jdbc.deleteWhere
 import org.jetbrains.exposed.v1.jdbc.insert
+import org.jetbrains.exposed.v1.jdbc.insertAndGetId
 import org.jetbrains.exposed.v1.jdbc.selectAll
 import org.jetbrains.exposed.v1.jdbc.transactions.transaction
 import org.jetbrains.exposed.v1.jdbc.update
@@ -342,6 +343,75 @@ class UserMutationTest : GraphQLTest() {
             )
 
         response.assertHasError()
+    }
+
+    @Test
+    fun setPasswordAllowsOidcOnlyUserToSetFirstPassword() {
+        val userId =
+            transaction {
+                UserAccountTable
+                    .insertAndGetId {
+                        it[UserAccountTable.username] = "oidc-only-setpass"
+                        it[UserAccountTable.password] = null
+                    }.value
+            }
+
+        val response =
+            graphql(
+                """
+                mutation(${'$'}input: SetPasswordInput!) {
+                    setPassword(input: ${'$'}input) {
+                        clientMutationId
+                    }
+                }
+                """.trimIndent(),
+                mapOf("input" to mapOf("newPassword" to "brand-new")),
+                user = UserType.User(userId, listOf(UserPermission.DOWNLOAD_CHAPTERS)),
+            )
+
+        response.assertNoErrors()
+        transaction {
+            val hash =
+                UserAccountTable
+                    .selectAll()
+                    .where { UserAccountTable.id eq userId }
+                    .first()[UserAccountTable.password]
+            assertNotNull(hash)
+            assertTrue(Bcrypt.verify(hash, "brand-new"))
+        }
+    }
+
+    @Test
+    fun setPasswordRequiresOldPasswordWhenChangingExisting() {
+        val userId = createTestUser("setpass-needs-old")
+
+        val missingOld =
+            graphql(
+                """
+                mutation(${'$'}input: SetPasswordInput!) {
+                    setPassword(input: ${'$'}input) {
+                        clientMutationId
+                    }
+                }
+                """.trimIndent(),
+                mapOf("input" to mapOf("newPassword" to "updatedpass")),
+                user = UserType.User(userId, listOf(UserPermission.DOWNLOAD_CHAPTERS)),
+            )
+        missingOld.assertHasError()
+
+        val wrongOld =
+            graphql(
+                """
+                mutation(${'$'}input: SetPasswordInput!) {
+                    setPassword(input: ${'$'}input) {
+                        clientMutationId
+                    }
+                }
+                """.trimIndent(),
+                mapOf("input" to mapOf("newPassword" to "updatedpass", "oldPassword" to "nope")),
+                user = UserType.User(userId, listOf(UserPermission.DOWNLOAD_CHAPTERS)),
+            )
+        wrongOld.assertHasError()
     }
 
     @Test
