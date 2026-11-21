@@ -14,6 +14,6 @@ import org.jetbrains.exposed.v1.core.dao.id.IntIdTable
  */
 object UserAccountTable : IntIdTable() {
     val username = varchar("username", 64).uniqueIndex()
-    val password = varchar("password", 90)
+    val password = varchar("password", 90).nullable()
     val sessionVersion = integer("session_version").default(0)
 }
